@@ -52,9 +52,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kentron"
-version = "0.22.0"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f261a0ab643be44c62ea646d32ad8428ab9ed8543e1963b1fe9ab7173a1648c6"
+checksum = "cc46f2df4eb5d4bed431bb09952ed115a65c601650bdee212c4049d493034fbd"
 dependencies = [
  "rayon",
 ]
