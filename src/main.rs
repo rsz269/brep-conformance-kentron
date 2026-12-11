@@ -232,7 +232,7 @@ impl Kentron {
                     let c = Curve::Circle(circle(sketch, *center, *radius, ccw)?);
                     // On the clockwise circle, the sketch's angle `t` is the parameter `-t`.
                     let first = if ccw { *start } else { -*start };
-                    if sweep.abs() >= TAU {
+                    if (sweep.abs() - TAU).abs() <= 1e-12 {
                         make::edge_from_curve_range(m, c, first, first)
                     } else {
                         make::edge_from_curve_range(m, c, first, first + sweep.abs())
@@ -274,7 +274,14 @@ impl Kentron {
             .map(|l| self.wire(l, sketch))
             .collect::<Result<Vec<_>, _>>()?;
         let plane = Surface::Plane(Plane::from_frame(sketch.frame_at(point(sketch.o))?));
-        make::face_bounded_on(&mut self.model, plane, &wires).map_err(refusal)
+        let face = make::face_bounded_on(&mut self.model, plane, &wires).map_err(refusal)?;
+        // kentron's sweeps refuse a loop crossing itself, but take a face whose loops cross one
+        // another as it is (the booleans after them resolving it): told by this check.
+        let loop_of = |e: Shape| wires.iter().position(|&w| self.model.unique_subshapes(w, NodeKind::Edge).iter().any(|x| x.node == e.node));
+        if kentron::validity::boundary_crossings(&self.model, face).iter().any(|(_, [a, b])| loop_of(*a) != loop_of(*b)) {
+            return Err(Refusal::invalid("a profile whose loops cross"));
+        }
+        Ok(face)
     }
 
     /// The profile's one loop as a wire, for a call that takes sections: holes are refused, not
@@ -336,6 +343,10 @@ impl Kentron {
             match near[..] {
                 [one] => found.push(one),
                 [] => return Err(Refusal::invalid(format!("no {what} passes through {p:?}"))),
+                // Edges one along another, where the solid touches itself.
+                [a, b] if kind == NodeKind::Edge && self.coincide(a, b)? => {
+                    return Err(Refusal::invalid(format!("the solid touches itself along the edge at {p:?}")));
+                }
                 _ => {
                     return Err(Refusal::unsupported(format!(
                         "{p:?} lies on {} {what}s: kentron takes one",
@@ -345,6 +356,21 @@ impl Kentron {
             }
         }
         Ok(found)
+    }
+
+    /// Whether two edges run one along the other: points along each within `10·ε` of the other.
+    fn coincide(&mut self, a: Shape, b: Shape) -> Result<bool, Refusal> {
+        use kentron::geometry::ParametricCurve;
+        for (one, other) in [(a, b), (b, a)] {
+            let Some((curve, first, last)) = self.model.edge_curve(one) else { return Ok(false) };
+            for k in 0..=8 {
+                let vertex = make::vertex(&mut self.model, curve.point(first + (last - first) * k as f64 / 8.0));
+                if distance::distance(&mut self.model, vertex, other).map_err(refusal)?.value > NAMING {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// The empty solid, as kentron's booleans test for it (`is_empty` in `boolean/mod.rs`, which
@@ -864,6 +890,19 @@ impl Kernel for Kentron {
 
     fn transform(&mut self, s: &Shape, m: [[f64; 4]; 3]) -> Result<Shape, Refusal> {
         let t = Transform::from_rows(m).ok_or_else(|| Refusal::invalid("a singular matrix"))?;
+        // kentron's transform keeps every curve and surface of its kind, so it takes similarities
+        // only, as the protocol draws the line: ‖MᵀM − c²I‖ ≤ 1e-8·c².
+        let c2 = t.scale_factor() * t.scale_factor();
+        let off: f64 = (0..9)
+            .map(|k| {
+                let (i, j) = (k / 3, k % 3);
+                let dot: f64 = m.iter().map(|r| r[i] * r[j]).sum();
+                (dot - if i == j { c2 } else { 0.0 }).powi(2)
+            })
+            .sum();
+        if off.sqrt() > 1e-8 * c2 {
+            return self.affine(s, m);
+        }
         modify::transform(&mut self.model, *s, &t, Default::default()).map_err(refusal)
     }
 
