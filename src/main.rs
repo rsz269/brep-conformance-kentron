@@ -274,14 +274,7 @@ impl Kentron {
             .map(|l| self.wire(l, sketch))
             .collect::<Result<Vec<_>, _>>()?;
         let plane = Surface::Plane(Plane::from_frame(sketch.frame_at(point(sketch.o))?));
-        let face = make::face_bounded_on(&mut self.model, plane, &wires).map_err(refusal)?;
-        // kentron's sweeps refuse a loop crossing itself, but take a face whose loops cross one
-        // another as it is (the booleans after them resolving it): told by this check.
-        let loop_of = |e: Shape| wires.iter().position(|&w| self.model.unique_subshapes(w, NodeKind::Edge).iter().any(|x| x.node == e.node));
-        if kentron::validity::boundary_crossings(&self.model, face).iter().any(|(_, [a, b])| loop_of(*a) != loop_of(*b)) {
-            return Err(Refusal::invalid("a profile whose loops cross"));
-        }
-        Ok(face)
+        make::face_bounded_on(&mut self.model, plane, &wires).map_err(refusal)
     }
 
     /// The profile's one loop as a wire, for a call that takes sections: holes are refused, not
@@ -343,10 +336,9 @@ impl Kentron {
             match near[..] {
                 [one] => found.push(one),
                 [] => return Err(Refusal::invalid(format!("no {what} passes through {p:?}"))),
-                // Edges one along another, where the solid touches itself.
-                [a, b] if kind == NodeKind::Edge && self.coincide(a, b)? => {
-                    return Err(Refusal::invalid(format!("the solid touches itself along the edge at {p:?}")));
-                }
+                // Edges one along another, where the solid touches itself: one edge of the
+                // solid, which kentron stores as two; kentron is given the first.
+                [a, b] if kind == NodeKind::Edge && self.coincide(a, b)? => found.push(a),
                 _ => {
                     return Err(Refusal::unsupported(format!(
                         "{p:?} lies on {} {what}s: kentron takes one",
